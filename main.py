@@ -4,7 +4,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import urllib.parse
 import ssl
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import time
 import re
 
@@ -20,12 +20,14 @@ except ImportError:
     os.system('pip install requests')
     import requests
 
-def get_hr_news():
-    # 🌟 인사쟁이 수준의 무거운 전문 주제들로 쿼리 전면 재편
+KST = timezone(timedelta(hours=9))
+
+def get_audit_news():
+    # 감사·내부통제·부정·컴플라이언스 주제 검색
     expert_query = (
-        '("노동법 판례" OR "대법원 판결" OR "고용노동부 지침" OR "근로기준법 개정" OR '
-        '"임금체계 개편" OR "퇴직률" OR "이직률" OR "구조조정 동향" OR "통상임금" OR '
-        '"산재 판결" OR "부당해고" OR "주52시간제" OR "최저임금위원회" OR "직장내괴롭힘 판례")'
+        '("내부감사" OR "감사위원회" OR "내부통제" OR "내부회계관리제도" OR "외부감사" OR '
+        '"회계감리" OR "분식회계" OR "회계부정" OR "횡령" OR "배임" OR '
+        '"준법감시" OR "컴플라이언스" OR "내부고발" OR "하도급법 위반")'
     )
     encoded_keyword = urllib.parse.quote(expert_query)
     url = f"https://news.google.com/rss/search?q={encoded_keyword}&hl=ko&gl=KR&ceid=KR:ko"
@@ -42,7 +44,7 @@ def get_hr_news():
     low_priority_sources = ["네이트", "이투데이", "뉴스웍스", "퍼블릭뉴스", "스타뉴스", "연예", "스포츠"]
     
     # 🌟 인사쟁이 뉴스레터 스타일의 고품질 핵심 단어 가중치 시스템
-    high_priority_keywords = ["판결", "판례", "개정", "지침", "선고", "해고", "퇴직", "이직", "조사 결과", "통계", "실태"]
+    high_priority_keywords = ["내부감사", "감사위원회", "내부통제", "내부회계", "횡령", "배임", "분식", "감리", "과징금", "적발", "개정", "판결"]
 
     try:
         feed = feedparser.parse(url)
@@ -64,7 +66,9 @@ def get_hr_news():
             # 🌟 무가치한 홍보성/행사성 단어 필터링 (런던베이글, 단순 공고 등 원천 차단)
             noise_words = [
                 "모집", "공고", "개최", "세미나", "설명회", "MOU", "체결", "출시", "이벤트", 
-                "기념", "데이", "간담회", "캠페인", "특강", "방문", "재단", "포토", "인사말"
+                "기념", "간담회", "캠페인", "특강", "방문", "재단", "포토", "인사말",
+                # 감사 인사(thanks) 및 공공기관·의회 감사 제외
+                "감사패", "감사장", "감사 인사", "감사의 마음", "감사 마음", "감사합니다", "국정감사", "국감", "행정사무감사", "시의회", "도의회", "구의회", "군의회"
             ]
             if any(nw in clean_title for nw in noise_words):
                 continue
@@ -113,7 +117,7 @@ def get_hr_news():
         # 특정 단어/기업명 도배 방지 (전날 기사 연속 노출 차단)
         is_flooded = False
         for w in article["words"]:
-            if w in ["뉴스", "기자", "정부", "근로자", "노동"]: 
+            if w in ["뉴스", "기자", "정부", "감사", "내부통제", "회사", "기업", "혐의"]: 
                 continue
             if global_word_counter.get(w, 0) >= 1: # 단어 중복 임계치를 1회로 극단적 하향 (완벽한 다채로움 보장)
                 is_flooded = True
@@ -142,8 +146,8 @@ def generate_newsletter_with_gemini(news_list):
         raw_news_text += f"[{idx}] 매체: {news['source']} | 제목: {news['title']}\n링크: {news['url']}\n\n"
     
     prompt = f"""
-    당신은 최고경영진(C-Level) 및 최고인사책임자(CHRO)를 보좌하는 수석 노무전략가입니다.
-    선별된 뉴스는 기업 경영과 조직 리스크 관리에 직결되는 핵심 법률/시장 정보입니다.
+    당신은 최고경영진과 감사(Audit) 책임자를 보좌하는 제조업 내부감사 전문가입니다.
+    선별된 뉴스는 내부통제, 부정 예방, 컴플라이언스와 관련된 정보입니다. 제목에 없는 사실은 지어내지 마세요.
     
     [핵심 요약 규칙]
     1. 마크다운 기호(#, **, ` 등)는 절대 쓰지 마세요.
@@ -152,35 +156,43 @@ def generate_newsletter_with_gemini(news_list):
     
     [출력 양식]
     언론사이름 | 기사제목
-    • 실무 시사점 요약 1문장
-    • 경영진 대응 가이드 1문장
-    기사링크주소
+    • 감사 관점의 시사점 1문장
+    • 우리 회사에서 점검할 항목 1문장
+    [기사번호]
     [구분자]
     
     [입력 데이터]
     {raw_news_text}
     """
     
-    url = f"https://generativelanguage.googleapis.com/v1/models/gemini-1.5-flash:generateContent?key={api_key}"
     payload = {"contents": [{"parts": [{"text": prompt}]}]}
-    
-    try:
-        response = requests.post(url, json=payload, timeout=40)
-        if response.status_code == 200:
-            return response.json()['candidates'][0]['content']['parts'][0]['text']
-        return None
-    except Exception:
-        return None
+
+    for model in ("gemini-3.8-flash", "gemini-3.5-flash-lite"):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            response = requests.post(url, headers={"x-goog-api-key": api_key}, json=payload, timeout=90)
+            if response.status_code != 200:
+                print(f"Gemini 오류({model}): {response.status_code} {response.text[:300]}")
+                continue
+            text = response.json()['candidates'][0]['content']['parts'][0]['text']
+            # 기사번호를 원본 링크로 치환 (AI가 긴 주소를 잘못 옮기는 것 방지)
+            def to_url(m):
+                i = int(m.group(1)) - 1
+                return news_list[i]['url'] if 0 <= i < len(news_list) else m.group(0)
+            return re.sub(r'(?m)^\s*\[(\d+)\]\s*$', to_url, text)
+        except Exception as e:
+            print(f"Gemini 호출 실패({model}): {type(e).__name__}")
+    return None
 
 def build_html_template(ai_content, raw_news):
-    today_str = datetime.now().strftime('%Y년 %m월 %d일')
+    today_str = datetime.now(KST).strftime('%Y년 %m월 %d일')
     html_body = f"""
     <div style="background-color: #f8fafc; padding: 20px 10px 40px 10px; font-family: 'Malgun Gothic', sans-serif; color: #334155; line-height: 1.6; margin: 0;">
         <div style="max-width: 620px; margin: 0 auto;">
             <div style="background-color: #1e3a8a; padding: 30px 20px; text-align: center; border-radius: 12px; color: #ffffff; margin-bottom: 20px;">
-                <span style="display: inline-block; background-color: rgba(255,255,255,0.15); padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: bold; letter-spacing: 1.5px; margin-bottom: 8px; color: #ffffff;">CHRO STRATEGIC REPORT</span>
-                <h1 style="margin: 0px 0 6px 0; font-size: 25px; font-weight: 800; color: #ffffff; letter-spacing: -0.5px;">세방 HR 브리핑</h1>
-                <p style="margin: 0; font-size: 13px; color: #ffffff; opacity: 0.9; font-weight: 300;">{today_str} 고품질 인사노무·법률 실무 트렌드</p>
+                <span style="display: inline-block; background-color: rgba(255,255,255,0.15); padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: bold; letter-spacing: 1.5px; margin-bottom: 8px; color: #ffffff;">AUDIT DAILY REPORT</span>
+                <h1 style="margin: 0px 0 6px 0; font-size: 25px; font-weight: 800; color: #ffffff; letter-spacing: -0.5px;">일일 Audit 브리핑</h1>
+                <p style="margin: 0; font-size: 13px; color: #ffffff; opacity: 0.9; font-weight: 300;">{today_str} 감사·내부통제 주요 뉴스</p>
             </div>
             <div style="padding: 0px 0;">
     """
@@ -246,8 +258,8 @@ def build_html_template(ai_content, raw_news):
     html_body += """
             </div>
             <div style="margin-top: 10px; padding: 25px; text-align: center; font-size: 12px; color: #94a3b8; line-height: 1.5; border-top: 1px solid #e2e8f0;">
-                본 메일은 사내 인사 전략 참고 목적으로 핵심 필터링 정제 후 자동 발송되었습니다.<br>
-                <strong style="color: #475569;">© 2026 SEBANG HR Automation. All Rights Reserved.</strong>
+                본 메일은 사내 감사 업무 참고 목적으로 핵심 필터링 정제 후 자동 발송되었습니다.<br>
+                <strong style="color: #475569;">© 2026 SEBANG Audit Automation. All Rights Reserved.</strong>
             </div>
         </div>
     </div>
@@ -268,7 +280,7 @@ def send_email(html_content):
                 msg = MIMEMultipart()
                 msg['From'] = gmail_user
                 msg['To'] = receiver_email
-                msg['Subject'] = f"[세방 HR 브리핑] {datetime.now().strftime('%m/%d')} 경영진을 위한 인사노무 핵심 동향 리포트"
+                msg['Subject'] = f"[일일 Audit 브리핑] {datetime.now(KST).strftime('%m/%d')} 감사·내부통제 주요 뉴스"
                 msg.attach(MIMEText(html_content, 'html', 'utf-8'))
                 server.sendmail(gmail_user, receiver_email, msg.as_string())
         print("🚀 고품질 전략 리포트 발송 완료")
@@ -276,7 +288,7 @@ def send_email(html_content):
         print(f"발송 에러: {e}")
 
 if __name__ == "__main__":
-    raw_news = get_hr_news()
+    raw_news = get_audit_news()
     if raw_news:
         ai_content = generate_newsletter_with_gemini(raw_news)
         final_html = build_html_template(ai_content, raw_news)
